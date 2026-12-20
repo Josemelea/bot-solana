@@ -37,6 +37,37 @@ INTERVALO_ESCANEO_SEG = 20       # Buscar monedas nuevas cada 20 segundos
 ARCHIVO_CSV = "paper_trades_100.csv"
 
 # ==========================================
+# TELEGRAM (Lee credenciales locales)
+# ==========================================
+def cargar_telegram():
+    try:
+        with open("telegram_token.txt", "r", encoding="utf-8") as f:
+            token = f.read().strip()
+        with open("telegram_chat_id.txt", "r", encoding="utf-8") as f:
+            chat_id = f.read().strip()
+        return token, chat_id
+    except FileNotFoundError:
+        return None, None
+
+
+TG_TOKEN, TG_CHAT_ID = cargar_telegram()
+
+
+def enviar_telegram(mensaje):
+    if not TG_TOKEN or not TG_CHAT_ID:
+        return
+    try:
+        url = f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage"
+        requests.post(
+            url,
+            json={"chat_id": TG_CHAT_ID, "text": mensaje},
+            timeout=5
+        )
+    except Exception:
+        pass
+
+
+# ==========================================
 # ESTADO DEL BOT
 # ==========================================
 efectivo = CAPITAL_INICIAL
@@ -45,7 +76,7 @@ cooldowns = {}
 
 
 # ==========================================
-# 6. LOGGER (Registro en consola y CSV)
+# 6. LOGGER (Registro en consola, CSV y Telegram)
 # ==========================================
 def inicializar_csv():
     if not os.path.exists(ARCHIVO_CSV):
@@ -70,10 +101,17 @@ def registrar_operacion(pos, retorno, motivo):
             round(retorno, 2), round(pnl, 2), round(pnl_pct, 2), duracion
         ])
 
+    icono = "🟢" if pnl >= 0 else "🔴"
+    texto = (
+        f"{icono} VENTA {pos['simbolo']} ({motivo})\n"
+        f"PnL: {pnl:+.2f}€ ({pnl_pct:+.1f}%) | Duración: {duracion}m\n"
+        f"Efectivo: {efectivo:.2f}€"
+    )
     print(
         f"[LOGGER] VENTA {pos['simbolo']} | Motivo: {motivo} | "
         f"PnL: {pnl:+.2f}€ ({pnl_pct:+.1f}%)"
     )
+    enviar_telegram(texto)
 
 
 # ==========================================
@@ -182,6 +220,11 @@ def executor_comprar(par):
         f"[EXECUTOR] COMPRA {simbolo} | Invertido: {monto:.2f}€ | "
         f"Precio: {precio_entrada_real:.8f}$"
     )
+    enviar_telegram(
+        f"🔵 COMPRA {simbolo}\n"
+        f"Invertido: {monto:.2f}€ | Precio: {precio_entrada_real:.8f}$\n"
+        f"Abiertas: {len(posiciones)}/{MAX_POSICIONES_ABIERTAS}"
+    )
 
 
 def executor_vender(pair_addr, precio_actual, motivo):
@@ -263,15 +306,19 @@ def main():
     lim_eur = CAPITAL_INICIAL * LIMITE_PERDIDA_GLOBAL
     ultimo_escaneo = 0
 
-    print(f"--- BOT PAPER TRADING v2 INICIADO | Capital: {CAPITAL_INICIAL}€ ---")
+    print(f"--- BOT PAPER TRADING v2 + TELEGRAM INICIADO | Capital: {CAPITAL_INICIAL}€ ---")
     print(f"Reglas: TP +{int(TAKE_PROFIT_PCT*100)}% | SL {int(STOP_LOSS_PCT*100)}% | Vigilancia: {INTERVALO_POSICIONES_SEG}s")
     print(f"Cortafuegos: Parar en {obj_eur:.0f}€ (+25%) o {lim_eur:.0f}€ (-15%)\n")
+
+    enviar_telegram(
+        f"🤖 Bot Paper Trading iniciado\n"
+        f"Capital: {CAPITAL_INICIAL:.2f}€ | TP: +{int(TAKE_PROFIT_PCT*100)}% | SL: {int(STOP_LOSS_PCT*100)}%"
+    )
 
     try:
         while True:
             ahora = time.time()
 
-            # 1. Revisar posiciones abiertas (siempre)
             equity, precios = gestionar_riesgo()
             pnl_global_pct = ((equity - CAPITAL_INICIAL) / CAPITAL_INICIAL) * 100
             hora = datetime.now().strftime("%H:%M:%S")
@@ -281,18 +328,18 @@ def main():
                 f"Abiertas: {len(posiciones)}"
             )
 
-            # 2. Cortafuegos Global
             if equity >= obj_eur:
                 print("\n>>> OBJETIVO ALCANZADO. Cerrando todo y deteniendo el bot.")
                 cerrar_todo(precios, "KILL_SWITCH_GANANCIA")
+                enviar_telegram(f"🏆 OBJETIVO ALCANZADO (+25%). Bot detenido.\nSaldo final: {efectivo:.2f}€")
                 break
 
             if equity <= lim_eur:
                 print("\n>>> LÍMITE DE PÉRDIDA ALCANZADO. Cerrando todo y deteniendo el bot.")
                 cerrar_todo(precios, "KILL_SWITCH_PERDIDA")
+                enviar_telegram(f"🛑 LÍMITE DE PÉRDIDA (-15%). Bot detenido.\nSaldo final: {efectivo:.2f}€")
                 break
 
-            # 3. Buscar nuevas oportunidades solo cada INTERVALO_ESCANEO_SEG
             if (ahora - ultimo_escaneo) >= INTERVALO_ESCANEO_SEG:
                 ultimo_escaneo = ahora
                 if len(posiciones) < MAX_POSICIONES_ABIERTAS and efectivo >= MONTO_FIJO_OPERACION:
@@ -302,7 +349,6 @@ def main():
                     if mejor:
                         executor_comprar(mejor)
 
-            # 4. Esperar 3s si hay posiciones abiertas, o 20s si está en espera
             if posiciones:
                 time.sleep(INTERVALO_POSICIONES_SEG)
             else:
@@ -312,6 +358,7 @@ def main():
         print("\n>>> Bot detenido manualmente. Cerrando posiciones abiertas...")
         _, precios = gestionar_riesgo()
         cerrar_todo(precios, "CIERRE_MANUAL")
+        enviar_telegram(f"⏹️ Bot detenido manualmente.\nSaldo final: {efectivo:.2f}€")
 
     print(f"\n--- BOT FINALIZADO | Saldo final: {efectivo:.2f}€ ---")
 
