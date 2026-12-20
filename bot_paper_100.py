@@ -36,6 +36,7 @@ INTERVALO_POSICIONES_SEG = 3     # Revisar monedas abiertas cada 3 segundos
 INTERVALO_ESCANEO_SEG = 20       # Buscar monedas nuevas cada 20 segundos
 ARCHIVO_CSV = "paper_trades_100.csv"
 
+
 # ==========================================
 # TELEGRAM (Lee credenciales locales)
 # ==========================================
@@ -67,12 +68,29 @@ def enviar_telegram(mensaje):
         pass
 
 
+def enviar_archivo_telegram(ruta_archivo, caption=""):
+    if not TG_TOKEN or not TG_CHAT_ID or not os.path.exists(ruta_archivo):
+        return
+    try:
+        url = f"https://api.telegram.org/bot{TG_TOKEN}/sendDocument"
+        with open(ruta_archivo, "rb") as f:
+            requests.post(
+                url,
+                data={"chat_id": TG_CHAT_ID, "caption": caption},
+                files={"document": f},
+                timeout=15
+            )
+    except Exception:
+        pass
+
+
 # ==========================================
 # ESTADO DEL BOT
 # ==========================================
 efectivo = CAPITAL_INICIAL
 posiciones = {}
 cooldowns = {}
+operaciones_sesion = []
 
 
 # ==========================================
@@ -94,6 +112,8 @@ def registrar_operacion(pos, retorno, motivo):
     duracion = round((time.time() - pos["entrada_ts"]) / 60, 1)
     fecha = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
+    operaciones_sesion.append(pnl)
+
     with open(ARCHIVO_CSV, mode="a", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         writer.writerow([
@@ -112,6 +132,34 @@ def registrar_operacion(pos, retorno, motivo):
         f"PnL: {pnl:+.2f}€ ({pnl_pct:+.1f}%)"
     )
     enviar_telegram(texto)
+
+
+def enviar_resumen_final(motivo_cierre, inicio_sesion):
+    segundos = int(time.time() - inicio_sesion)
+    horas = segundos // 3600
+    minutos = (segundos % 3600) // 60
+
+    pnl_total = efectivo - CAPITAL_INICIAL
+    pnl_total_pct = (pnl_total / CAPITAL_INICIAL) * 100
+
+    total_ops = len(operaciones_sesion)
+    ganadas = sum(1 for x in operaciones_sesion if x >= 0)
+    perdidas = total_ops - ganadas
+    acierto = (ganadas / total_ops * 100) if total_ops > 0 else 0.0
+    mejor = max(operaciones_sesion) if total_ops > 0 else 0.0
+    peor = min(operaciones_sesion) if total_ops > 0 else 0.0
+
+    resumen = (
+        f"📊 RESUMEN DE SESIÓN\n"
+        f"Motivo: {motivo_cierre}\n"
+        f"Duración: {horas}h {minutos}m\n"
+        f"Saldo: {CAPITAL_INICIAL:.2f}€ → {efectivo:.2f}€ ({pnl_total:+.2f}€ / {pnl_total_pct:+.1f}%)\n"
+        f"Operaciones: {total_ops} ({ganadas} 🟢 | {perdidas} 🔴)\n"
+        f"Acierto: {acierto:.1f}%\n"
+        f"Mejor / Peor: {mejor:+.2f}€ / {peor:+.2f}€"
+    )
+    enviar_telegram(resumen)
+    enviar_archivo_telegram(ARCHIVO_CSV, caption="📄 Registro de operaciones (paper_trades_100.csv)")
 
 
 # ==========================================
@@ -302,6 +350,7 @@ def cerrar_todo(precios, motivo):
 # ==========================================
 def main():
     inicializar_csv()
+    inicio_sesion = time.time()
     obj_eur = CAPITAL_INICIAL * OBJETIVO_GANANCIA_GLOBAL
     lim_eur = CAPITAL_INICIAL * LIMITE_PERDIDA_GLOBAL
     ultimo_escaneo = 0
@@ -331,13 +380,13 @@ def main():
             if equity >= obj_eur:
                 print("\n>>> OBJETIVO ALCANZADO. Cerrando todo y deteniendo el bot.")
                 cerrar_todo(precios, "KILL_SWITCH_GANANCIA")
-                enviar_telegram(f"🏆 OBJETIVO ALCANZADO (+25%). Bot detenido.\nSaldo final: {efectivo:.2f}€")
+                enviar_resumen_final("🏆 Objetivo alcanzado (+25%)", inicio_sesion)
                 break
 
             if equity <= lim_eur:
                 print("\n>>> LÍMITE DE PÉRDIDA ALCANZADO. Cerrando todo y deteniendo el bot.")
                 cerrar_todo(precios, "KILL_SWITCH_PERDIDA")
-                enviar_telegram(f"🛑 LÍMITE DE PÉRDIDA (-15%). Bot detenido.\nSaldo final: {efectivo:.2f}€")
+                enviar_resumen_final("🛑 Límite de pérdida (-15%)", inicio_sesion)
                 break
 
             if (ahora - ultimo_escaneo) >= INTERVALO_ESCANEO_SEG:
@@ -358,7 +407,7 @@ def main():
         print("\n>>> Bot detenido manualmente. Cerrando posiciones abiertas...")
         _, precios = gestionar_riesgo()
         cerrar_todo(precios, "CIERRE_MANUAL")
-        enviar_telegram(f"⏹️ Bot detenido manualmente.\nSaldo final: {efectivo:.2f}€")
+        enviar_resumen_final("⏹️ Cierre manual", inicio_sesion)
 
     print(f"\n--- BOT FINALIZADO | Saldo final: {efectivo:.2f}€ ---")
 
