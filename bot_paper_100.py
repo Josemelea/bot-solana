@@ -13,12 +13,12 @@ MAX_POSICIONES_ABIERTAS = 4      # Máximo 60 € en juego (40 € de reserva)
 
 # Filtros de entrada (Módulo Filter)
 MIN_VOLUMEN_1H = 40000.0         # Volumen mínimo en la última hora ($)
-MIN_LIQUIDEZ_USD = 30000.0       # Liquidez mínima ($) subida para reducir rug pulls/slippage
+MIN_LIQUIDEZ_USD = 20000.0       # Liquidez mínima ($) calibrada para desatascar embudo
 MIN_CAMBIO_1H_PCT = 5.0          # Mínimo +5% en la última hora
-MAX_CAMBIO_1H_PCT = 60.0         # Máximo +60% en la última hora
+MAX_CAMBIO_1H_PCT = 120.0        # Máximo +120% en la última hora (el filtro 5m frena picos)
 MIN_CAMBIO_5M_PCT = 1.5          # Mínimo +1.5% en los últimos 5 min (evita cuchillos cayendo)
 MAX_CAMBIO_5M_PCT = 25.0         # Máximo +25% en 5 min (evita entrar en picos verticales)
-MIN_RATIO_COMPRAS_1H = 2.0       # Presión compradora clara en 1h (compras >= 2x ventas)
+MIN_RATIO_COMPRAS_1H = 1.5       # Presión compradora clara en 1h (compras >= 1.5x ventas)
 MIN_COMPRAS_5M = 10              # Actividad mínima real en los últimos 5 minutos
 
 # Filtro anti-estafa (Módulo RugCheck)
